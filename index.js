@@ -344,6 +344,7 @@ jQuery(async () => {
                      msg.mes.includes('[PREGNANCY_STATE:') ||
                      msg.mes.includes('[BABY_TRAITS:') ||
                      msg.mes.includes('[CONTRACEPTION_EVENT:') ||
+                     msg.mes.includes('[FANTASY_CONTRACEPTION:') ||
                      msg.mes.includes('[HYGIENE_EVENT:'))
                 ) {
                     // In debug mode, keep tags visible in chat for troubleshooting

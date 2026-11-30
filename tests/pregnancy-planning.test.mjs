@@ -6,6 +6,7 @@ import {
   pregnancyPlanMode, pregnancyPlanChancePercent, allowsAutomaticConception,
   allowsManualConception, planningAdjustedChance, allowHistoricalConception
 } from '../pregnancy-planning.js';
+import {worldAllowsAutomaticConception,worldAdjustedChance} from '../fantasy-rules.js';
 
 const pregnancyCode=readFileSync(new URL('../pregnancy.js',import.meta.url),'utf8');
 const uiCode=readFileSync(new URL('../ui.js',import.meta.url),'utf8');
@@ -52,6 +53,7 @@ function harness(patch={}){
     L:()=>'',formatFetusCount:()=>'',assignFetalGenomes:()=>{},
     calculateWeeksFromDates:()=>({weeks:0}),carrierName:who=>who,
     allowsAutomaticConception,allowsManualConception,planningAdjustedChance,
+    worldAllowsAutomaticConception,worldAdjustedChance,getFantasyProtection:()=>({active:false,name:'',effectiveness:0}),
   };
   const api=new Function(...Object.keys(deps),
     isolated+'; return {checkConception,partnerCheckConception,createPregnancyFromWeeks,'+

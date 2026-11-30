@@ -2,6 +2,7 @@
 // These weights follow the extension's legacy annual-effectiveness-as-roll
 // convention. They must never be represented as patient-specific advice.
 import { CHANCES } from './config.js';
+import { fantasyMethodStatus, normalizeFantasyMethod } from './fantasy-rules.js';
 
 export const BACKUP_OPTIONS = Object.freeze(['none', 'condom', 'internal_condom', 'diaphragm', 'cervical_cap', 'spermicide', 'withdrawal', 'fertility_awareness', 'historical_condom', 'historical_sponge']);
 export const DEFAULT_DETAILS = Object.freeze({ backup: 'none', missedPills: 'normal', implantStatus: 'active', implantExpires: '', methodDue: '', pillLastConfirmed: '' });
@@ -49,7 +50,7 @@ export function contraceptionStatus(method, details, rpDate = null) {
     return { active: true, reason: '' };
 }
 
-export function activeProtectionMethods(primary, details, rpDate = null, encounterMethods = []) {
+export function activeProtectionMethods(primary, details, rpDate = null, encounterMethods = [], fantasy = null) {
     const d = normalizedDetails(details);
     const main = typeof primary === 'string' && CHANCES.contraception[primary] !== undefined ? primary : 'none';
     const backup = d.backup;
@@ -69,12 +70,15 @@ export function activeProtectionMethods(primary, details, rpDate = null, encount
             if (['internal_condom','condom','historical_condom'].includes(selected[i]) && selected[i] !== first) selected.splice(i,1);
         }
     }
-    return selected.filter(method => method !== 'none' && contraceptionStatus(method, d, rpDate).active)
+    const result=selected.filter(method => method !== 'none' && contraceptionStatus(method, d, rpDate).active)
         .map(method => ({ method, effectiveness: CHANCES.contraception[method] || 0 }));
+    const fantasyState=fantasyMethodStatus(fantasy,rpDate,{encounter:encountered.includes('fantasy')});
+    if(fantasyState.active) result.push({method:'fantasy',name:normalizeFantasyMethod(fantasy).name,effectiveness:fantasyState.effectiveness});
+    return result;
 }
 
-export function protectionRoll(primary, details, rpDate = null, rnd = Math.random, encounterMethods = []) {
-    const methods = activeProtectionMethods(primary, details, rpDate, encounterMethods);
+export function protectionRoll(primary, details, rpDate = null, rnd = Math.random, encounterMethods = [], fantasy = null) {
+    const methods = activeProtectionMethods(primary, details, rpDate, encounterMethods, fantasy);
     // Each selected method is evaluated separately in this *fictional* model.
     // Never simply add typical-use effectiveness percentages.
     return { protected: methods.some(entry => rnd() * 100 < entry.effectiveness), methods };

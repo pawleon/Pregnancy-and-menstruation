@@ -7,7 +7,8 @@ import { saveSettingsDebounced } from './state.js';
 import { CHANCES } from './config.js';
 import { protectionRoll } from './contraception-rules.js';
 import { allowsAutomaticConception, allowsManualConception, planningAdjustedChance } from './pregnancy-planning.js';
-import { getSettings, getPregnancyData, getPartnerData, getCycleDay, setCycleDay, isManualCycleProtected, carrierName, L, getContraception, getContraceptionDetails, getParentProfile, syncBabyLegacyFields } from './state.js';
+import { worldAllowsAutomaticConception, worldAdjustedChance } from './fantasy-rules.js';
+import { getFantasyProtection, getSettings, getPregnancyData, getPartnerData, getCycleDay, setCycleDay, isManualCycleProtected, carrierName, L, getContraception, getContraceptionDetails, getParentProfile, syncBabyLegacyFields } from './state.js';
 import { canCarry, hasMenstrualCycle, hasOvulation, heatDay, heatSettings, isOmegaverse } from './omegaverse.js';
 import { generateBabyGenetics, overrideBabyGenetics } from './genetics.js';
 import { rollTest, isObvious, postpartumState, fertileWindow, inheritLooks, conceptionStruggle, missedDays } from './fertility.js';
@@ -675,7 +676,7 @@ export function checkConception(encounterMethods = []) {
     if (p.isPregnant) return null;
     if (!canCarry(s, 'user')) return null;
     // Story controls do not change cycle state or fictional contraceptive use.
-    if (!allowsAutomaticConception(s, 'user')) return null;
+    if (!allowsAutomaticConception(s, 'user') || !worldAllowsAutomaticConception(s)) return null;
 
     p._stats = p._stats || { checks: 0, conceptions: 0 };
     p._stats.checks++;
@@ -695,10 +696,10 @@ export function checkConception(encounterMethods = []) {
     if (pp) chance = Math.max(0, Math.min(100, Math.round(chance * pp.fertilityMul)));
     // Reduce each eligible exposure BEFORE adding it to the existing
     // per-cycle conception pool; never add a second pregnancy roll.
-    chance = planningAdjustedChance(s, 'user', chance);
+    chance = worldAdjustedChance(s, planningAdjustedChance(s, 'user', chance));
 
     const contraception = getContraception('user');
-    const protection = protectionRoll(contraception, getContraceptionDetails('user'), p.rpDate, Math.random, encounterMethods);
+    const protection = protectionRoll(contraception, getContraceptionDetails('user'), p.rpDate, Math.random, encounterMethods, getFantasyProtection('user'));
     const contraceptionFailed = protection.methods.length > 0 && !protection.protected;
     const exposureChance = protection.protected ? 0 : chance;
     if (contraceptionFailed && s.showNotifications) showNotification(L('contraceptionFailed'), 'warning');
@@ -978,7 +979,7 @@ export function createPregnancyFromWeeks(weeks, { notify = true } = {}) {
     const s = getSettings();
     const p = getPregnancyData();
     // Internal implementation note.
-    if (p.isPregnant || p.hasBaby || !allowsAutomaticConception(s, 'user')) return false;
+    if (p.isPregnant || p.hasBaby || !allowsAutomaticConception(s, 'user') || !worldAllowsAutomaticConception(s)) return false;
     const w = parseInt(weeks);
     if (!(w >= 0 && w <= 999)) return false;
 
@@ -1019,7 +1020,7 @@ export function createPregnancyFromWeeks(weeks, { notify = true } = {}) {
 export function createPregnancyFromStateTag(pregState, { notify = true } = {}) {
     const s = getSettings();
     const p = getPregnancyData();
-    if (p.isPregnant || p.hasBaby || !allowsAutomaticConception(s, 'user') || !pregState || !pregState.conceptionDate) return false;
+    if (p.isPregnant || p.hasBaby || !allowsAutomaticConception(s, 'user') || !worldAllowsAutomaticConception(s) || !pregState || !pregState.conceptionDate) return false;
 
     const conceptionMs = new Date(pregState.conceptionDate).getTime();
     if (isNaN(conceptionMs)) return false;
@@ -1290,7 +1291,7 @@ export function partnerCheckConception(encounterMethods = []) {
     if (!canCarry(s, 'char')) {
         return null;
     }
-    if (!allowsAutomaticConception(s, 'char')) return null;
+    if (!allowsAutomaticConception(s, 'char') || !worldAllowsAutomaticConception(s)) return null;
     const p = getPregnancyData();
 
     p._stats = p._stats || { checks: 0, conceptions: 0 };
@@ -1302,9 +1303,9 @@ export function partnerCheckConception(encounterMethods = []) {
     const heatRules=heatSettings(s,'char');
     if (isOmegaverse(s) && heatRules.fertility==='required' && !heat?.active)chance=0;
     if (isOmegaverse(s) && heatRules.fertility==='boost' && heat?.active)chance=Math.min(100,Math.round(chance*1.5));
-    chance = planningAdjustedChance(s, 'char', chance);
+    chance = worldAdjustedChance(s, planningAdjustedChance(s, 'char', chance));
     const contraception = getContraception('char');
-    const protection = protectionRoll(contraception, getContraceptionDetails('char'), p.rpDate, Math.random, encounterMethods);
+    const protection = protectionRoll(contraception, getContraceptionDetails('char'), p.rpDate, Math.random, encounterMethods, getFantasyProtection('char'));
     const contraceptionFailed = protection.methods.length > 0 && !protection.protected;
     const exposureChance = protection.protected ? 0 : chance;
     if (contraceptionFailed && s.showNotifications) showNotification(L('contraceptionFailed'), 'warning');

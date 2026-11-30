@@ -44,6 +44,9 @@ import { conceptionTerm, displayPregnancyWeeks, pregnancyDatingMode, resetPregna
 import { normalizeParentProfile, parseParentDescription, PROFILE_FIELDS } from './genetics.js';
 import { updatePromptInjection } from './prompts.js';
 import { recordManualContraception, getLastContraceptionEvent } from './contraception-events.js';
+import { getFantasyProtection, setFantasyProtection } from './state.js';
+import { fantasyMethodStatus, activateFantasyMethod, WORLD_COMPATIBILITY_MODES } from './fantasy-rules.js';
+import { recordManualFantasy, getLastFantasyEvent } from './fantasy-timeline.js';
 import { manualContraceptionNotice } from './contraception-notices.js';
 import { contraceptionStatus, activeProtectionMethods } from './contraception-rules.js';
 import { showNotification } from './notifications.js';
@@ -1277,6 +1280,46 @@ export function syncUI() {
     }
 
 
+    // Read only this chat's lore and active fantasy contraception; never mutate
+    // the state during a render, even if the method expired in RP time.
+    const fantasySettings=getSettings(), fantasyChatEnabled=canSetChatOptions();
+    const wm=el('repro-world-mode');
+    if(wm){wm.value=fantasySettings.worldCompatibilityMode;wm.disabled=!fantasyChatEnabled;}
+    const wp=el('repro-world-percent');
+    if(wp){wp.value=fantasySettings.worldCompatibilityPercent;wp.disabled=!fantasyChatEnabled;}
+    const wpm=el('repro-world-percent-wrap');
+    if(wpm)wpm.style.display=fantasySettings.worldCompatibilityMode==='limited'?'block':'none';
+    const wmagic=el('repro-world-magic');
+    if(wmagic){wmagic.checked=fantasySettings.worldMagicConditionMet===true;wmagic.disabled=!fantasyChatEnabled;}
+    const wmw=el('repro-world-magic-wrap');
+    if(wmw)wmw.style.display=fantasySettings.worldCompatibilityMode==='magic'?'flex':'none';
+    const wn=el('repro-world-notes');
+    if(wn){wn.value=fantasySettings.worldCompatibilityNotes;wn.disabled=!fantasyChatEnabled;}
+    const wo=el('repro-world-offspring');
+    if(wo){wo.value=fantasySettings.worldOffspringNotes;wo.disabled=!fantasyChatEnabled;}
+    const flast=el('repro-fantasy-last');
+    if(flast)flast.textContent=getLastFantasyEvent()?'Last confirmed RP fantasy change — '+getLastFantasyEvent():'';
+    for(const who of ['user','char']){
+        const row=el('repro-fantasy-row-'+who);
+        if(row)row.style.display=isTracked(who)&&canCarry(fantasySettings,who)?'flex':'none';
+        const m=getFantasyProtection(who);
+        for(const field of ['name','category','effectiveness','duration','durationValue','endCondition','speciesNotes']){
+            const input=el('repro-fantasy-'+field+'-'+who);
+            if(input){input.value=m[field];input.disabled=!fantasyChatEnabled;}
+        }
+        const timed=['hours','days','weeks'].includes(m.duration);
+        const valueField=el('repro-fantasy-durationValue-'+who);
+        if(valueField?.closest('.repro-fantasy-duration-value'))
+            valueField.closest('.repro-fantasy-duration-value').style.display=timed?'block':'none';
+        const activeField=el('repro-fantasy-active-'+who);
+        if(activeField){activeField.checked=m.active;activeField.disabled=!fantasyChatEnabled||!m.name||m.effectiveness<=0;}
+        const status=el('repro-fantasy-status-'+who);
+        if(status){
+            const st=fantasyMethodStatus(m,getPregnancyData().rpDate);
+            status.textContent=m.name?(st.active?'Active protection: '+m.effectiveness+'% (fictional)':
+                'Inactive: '+st.reason)+(m.expiresAt?' · Expires (RP): '+m.expiresAt:''):'No custom fantasy protection configured';
+        }
+    }
     const hiddenPreg = el('repro-hidden-preg');
     const chatOptionsEnabled = canSetChatOptions();
     for (const who of ['user','char']) {
@@ -1733,6 +1776,77 @@ export function syncUI() {
 }
 
 // ── setupUI ──
+
+function fantasyRulesMarkup() {
+    const world = `<details id="repro-world-rules" style="border:1px solid var(--SmartThemeBorderColor);border-radius:7px;padding:7px;margin:7px 0">
+      <summary style="cursor:pointer;font-size:11px;font-weight:600">Universal fantasy reproduction — per chat</summary>
+      <div style="font-size:10px;opacity:.75;margin:5px 0">Configure this world's pairing rules. No species or body size automatically determines conception, gestation danger or offspring size.</div>
+      <label style="font-size:10px">Conception compatibility
+        <select class="text_pole" id="repro-world-mode" style="width:100%">
+          <option value="unrestricted">Unrestricted — existing simulation</option>
+          <option value="limited">Limited — scale natural conception chance</option>
+          <option value="magic">Requires established magic/condition</option>
+          <option value="incompatible">Naturally incompatible — no automatic conception</option>
+          <option value="plot">Plot-only — manual pregnancy</option>
+        </select>
+      </label>
+      <label id="repro-world-percent-wrap" style="font-size:10px;display:none">Relative fertility chance (% of normal)
+        <input type="number" min="0" max="100" step="1" id="repro-world-percent" class="text_pole" style="width:100%">
+      </label>
+      <label id="repro-world-magic-wrap" class="checkbox_label" style="display:none"><input type="checkbox" id="repro-world-magic"><span>Established magical condition is currently fulfilled</span></label>
+      <label style="font-size:10px">Established world / pairing lore
+        <textarea id="repro-world-notes" class="text_pole" maxlength="500" rows="2" style="width:100%" placeholder="Only rules established in this RP world"></textarea>
+      </label>
+      <label style="font-size:10px">Offspring growth, size or gestation lore (description only)
+        <textarea id="repro-world-offspring" class="text_pole" maxlength="500" rows="2" style="width:100%" placeholder="Never automatically assumes giant newborns or pregnancy danger"></textarea>
+      </label>
+      <small style="opacity:.7">Compatibility affects only new automatic conception. Manual pregnancy still follows the separate Pregnancy Planning lock. These rules do not alter existing pregnancies or babies.</small>
+    </details>`;
+    const carrierRows=['user','char'].map(who=>`
+      <div id="repro-fantasy-row-${who}" style="border-top:1px solid var(--SmartThemeBorderColor);padding:6px 0;display:flex;flex-direction:column;gap:4px">
+        <strong style="font-size:11px">${who==='user'?'Me':'Bot'} — custom fantasy protection</strong>
+        <label style="font-size:10px">Method name (from this world's lore)
+          <input id="repro-fantasy-name-${who}" maxlength="100" class="text_pole" style="width:100%" placeholder="Example: Moonleaf tea">
+        </label>
+        <label style="font-size:10px">Category
+          <select id="repro-fantasy-category-${who}" class="text_pole" style="width:100%">
+            <option value="herbal">Herbal</option><option value="alchemical">Alchemical potion</option>
+            <option value="enchanted">Enchanted object</option><option value="spell">Spellcraft</option>
+            <option value="ritual">Ritual</option><option value="custom">Other / custom</option>
+          </select>
+        </label>
+        <label style="font-size:10px">Fictional effectiveness (0–100%, set from your lore)
+          <input id="repro-fantasy-effectiveness-${who}" type="number" min="0" max="100" step="1" class="text_pole" style="width:100%">
+        </label>
+        <label style="font-size:10px">Protection duration
+          <select id="repro-fantasy-duration-${who}" class="text_pole" style="width:100%">
+            <option value="encounter">One confirmed encounter</option><option value="hours">Hours of RP time</option>
+            <option value="days">Days of RP time</option><option value="weeks">Weeks of RP time</option>
+            <option value="until_removed">Until removed or dispelled</option>
+            <option value="until_event">Until confirmed story event</option><option value="indefinite">Indefinite until ended</option>
+          </select>
+        </label>
+        <label class="repro-fantasy-duration-value" style="font-size:10px;display:none">Number of hours/days/weeks
+          <input id="repro-fantasy-durationValue-${who}" type="number" min="1" max="999" step="1" class="text_pole" style="width:100%">
+        </label>
+        <label style="font-size:10px">Ending condition (descriptive; confirm ending in RP)
+          <input id="repro-fantasy-endCondition-${who}" maxlength="200" class="text_pole" style="width:100%" placeholder="Until the charm is removed">
+        </label>
+        <label style="font-size:10px">Species compatibility lore (descriptive)
+          <input id="repro-fantasy-speciesNotes-${who}" maxlength="300" class="text_pole" style="width:100%" placeholder="Only an established world rule">
+        </label>
+        <label class="checkbox_label"><input id="repro-fantasy-active-${who}" type="checkbox"><span>Activate protection manually (or use a confirmed RP event)</span></label>
+        <div id="repro-fantasy-status-${who}" style="font-size:10px;opacity:.8"></div>
+      </div>`).join('');
+    return world+`<details id="repro-fantasy-panel" style="border:1px solid var(--SmartThemeBorderColor);border-radius:7px;padding:7px;margin:7px 0">
+        <summary style="cursor:pointer;font-size:11px;font-weight:600">Universal fantasy contraception — per chat</summary>
+        <div style="font-size:10px;opacity:.75;margin:5px 0">Custom methods coexist with regular contraception. Enter a name and your own fictional effectiveness; no plant, potion, spell or species receives an assumed value. Timed methods require a valid RP date. One-encounter methods must be confirmed in the current scene.</div>
+        ${carrierRows}
+        <small style="opacity:.75">RP auto-detection accepts only an explicit, named, completed action with a matching hidden event marker. Review detected changes; edited and deleted messages are replayed. ${''}</small>
+        <div id="repro-fantasy-last" style="font-size:10px;opacity:.8"></div>
+      </details>`;
+}
+
 export function setupUI() {
     try {
         const s = getSettings();
@@ -1862,6 +1976,7 @@ export function setupUI() {
                     </div>`).join('')}
                 <div style="font-size:10px;opacity:.75">Plot-controlled permits the Manual pregnancy / baby button. Temporary lock also blocks manual starts until switched off. Changing modes clears only pending conception rolls, never a current pregnancy.</div>
             </details>
+            ${fantasyRulesMarkup()}
             <label class="checkbox_label" title="Hide unconfirmed pregnancy; use tests, disclosure, and current scene facts"><input type="checkbox" id="repro-hidden-preg"><span>Hidden pregnancy (test)</span></label>
             <label style="font-size:10px;display:block;margin:6px 0">Pregnancy week convention
               <select id="repro-pregnancy-dating" class="text_pole" style="width:100%">
@@ -2440,6 +2555,63 @@ export function setupUI() {
                 const n=Math.max(1,Math.min(100,Math.round(Number(this.value)||25)));
                 this.value=n;
                 updatePregnancyPlanning(who,'chance',n);
+            });
+        }
+        const changeWorldRule=(field,value)=>{
+            if(!canSetChatOptions())return;
+            const s=getSettings();
+            if(s[field]===value)return;
+            s[field]=value;
+            if(s[field]!==value){showNotification('World rule was not saved','warning');syncUI();return;}
+            if(['worldCompatibilityMode','worldCompatibilityPercent','worldMagicConditionMet'].includes(field)){
+                const c=SillyTavern.getContext(),nextPos=(c?.chat?.length||0)+1;
+                for(const who of ['user','char']){
+                    (who==='user'?getPregnancyData():getPartnerData())._conceptionPool=null;
+                    s['pregnancyPlanAutoSince'+(who==='char'?'Char':'User')]=nextPos;
+                }
+                refreshRegenSnapshot();
+            }
+            refreshAll();
+        };
+        $('#repro-world-mode').on('change',function(){
+            if(WORLD_COMPATIBILITY_MODES.includes(this.value))changeWorldRule('worldCompatibilityMode',this.value);
+        });
+        $('#repro-world-percent').on('change',function(){
+            const v=Math.max(0,Math.min(100,Math.round(Number(this.value)||0)));
+            changeWorldRule('worldCompatibilityPercent',v);
+        });
+        $('#repro-world-magic').on('change',function(){changeWorldRule('worldMagicConditionMet',this.checked);});
+        $('#repro-world-notes').on('change',function(){changeWorldRule('worldCompatibilityNotes',this.value.slice(0,500).replace(/[<>]/g,''));});
+        $('#repro-world-offspring').on('change',function(){changeWorldRule('worldOffspringNotes',this.value.slice(0,500).replace(/[<>]/g,''));});
+        for(const who of ['user','char']){
+            const fields=['name','category','effectiveness','duration','durationValue','endCondition','speciesNotes'];
+            for(const field of fields){
+                $('#repro-fantasy-'+field+'-'+who).on('change',function(){
+                    if(!canSetChatOptions())return;
+                    const previous=getFantasyProtection(who);
+                    let value=this.value;
+                    if(field==='effectiveness')value=Math.max(0,Math.min(100,Math.round(Number(value)||0)));
+                    if(field==='durationValue')value=Math.max(1,Math.min(999,Math.round(Number(value)||1)));
+                    const next={...previous,[field]:value,active:false,activatedAt:'',expiresAt:''};
+                    if(setFantasyProtection(who,next)){
+                        recordManualFantasy(who);
+                        updatePromptInjection();
+                    }else showNotification('Could not save fantasy protection','warning');
+                    syncUI();
+                });
+            }
+            $('#repro-fantasy-active-'+who).on('change',function(){
+                if(!canSetChatOptions())return;
+                const before=getFantasyProtection(who);
+                const next=this.checked?activateFantasyMethod(before,getPregnancyData().rpDate):
+                    {...before,active:false,activatedAt:'',expiresAt:''};
+                if(this.checked&&!next.active){showNotification('Set a method name, effectiveness, and a valid RP date for timed protection','warning');syncUI();return;}
+                if(setFantasyProtection(who,next)){
+                    recordManualFantasy(who);
+                    showNotification(carrierName(who)+': fantasy protection '+(next.active?'activated':'deactivated'),'info');
+                    updatePromptInjection();
+                }else showNotification('Could not save fantasy protection','warning');
+                syncUI();
             });
         }
         const notifyManualContraception = (who, field, value) => {

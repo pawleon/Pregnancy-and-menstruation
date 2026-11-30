@@ -12,6 +12,7 @@ import { extension_settings } from '../../../extensions.js';
 import { saveSettingsDebounced as saveGlobalSettingsDebounced } from '../../../../script.js';
 import { extensionName, defaultPregnancyData, defaultPartnerData, LANG, CHANCES } from './config.js';
 import { normalizedDetails } from './contraception-rules.js';
+import { normalizeFantasyMethod, WORLD_COMPATIBILITY_MODES } from './fantasy-rules.js';
 
 // These settings belong to the *open chat*, never to the global extension
 // settings.  Use the same native SillyTavern chatMetadata persistence that
@@ -60,6 +61,12 @@ const CHAT_OPTION_DEFAULTS = Object.freeze({
     pregnancyPlanChanceChar: 25,
     pregnancyPlanAutoSinceUser: 0,
     pregnancyPlanAutoSinceChar: 0,
+    // Fictional compatibility is per chat, never inferred from species names.
+    worldCompatibilityMode: 'unrestricted',
+    worldCompatibilityPercent: 50,
+    worldMagicConditionMet: false,
+    worldCompatibilityNotes: '',
+    worldOffspringNotes: '',
     complicationWarningSource: 'plot',
     complicationNotifications: true,
     _birthBlockedUntilUser: null,
@@ -100,6 +107,11 @@ function normalizeChatOption(key, value) {
         return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100 ? value : 25;
     if (key === 'pregnancyPlanAutoSinceUser' || key === 'pregnancyPlanAutoSinceChar')
         return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    if (key === 'worldCompatibilityMode') return WORLD_COMPATIBILITY_MODES.includes(value) ? value : 'unrestricted';
+    if (key === 'worldCompatibilityPercent') return Number.isInteger(value) && value >= 0 && value <= 100 ? value : 50;
+    if (key === 'worldMagicConditionMet') return typeof value === 'boolean' ? value : false;
+    if (key === 'worldCompatibilityNotes' || key === 'worldOffspringNotes')
+        return typeof value === 'string' && value.length <= 500 && !/[<>]/.test(value) ? value : '';
     if (key === 'complicationWarningSource') return ['plot','plot_scheduled','manual'].includes(value) ? value : 'plot';
     if (key === 'complicationNotifications') return typeof value === 'boolean' ? value : true;
     if (key === 'babyDevelopmentRate') {
@@ -403,6 +415,28 @@ export function setContraceptionDetails(who, patch) {
         reportError('[Reproductive] Could not save contraception details:', error);
         return false;
     }
+    return true;
+}
+
+// Fantasy protection is an extra, independent method alongside conventional
+// contraception. Everything stays in the currently open chat's metadata.
+const FANTASY_PROTECTION_KEY='reproductiveSystem_fantasyProtection_v1';
+export function getFantasyProtection(who='user'){
+    const c=contraceptionChatContext();
+    return normalizeFantasyMethod(c?.chatMetadata?.[FANTASY_PROTECTION_KEY]?.[who==='char'?'char':'user']);
+}
+export function setFantasyProtection(who,raw){
+    const c=contraceptionChatContext();
+    if(!c||!raw||typeof raw!=='object'||Array.isArray(raw))return false;
+    const field=who==='char'?'char':'user';
+    const old=c.chatMetadata[FANTASY_PROTECTION_KEY];
+    const record=old&&typeof old==='object'&&!Array.isArray(old)?{...old}:{};
+    record[field]=normalizeFantasyMethod(raw);
+    c.chatMetadata[FANTASY_PROTECTION_KEY]=record;
+    try{
+        const saving=c.saveMetadata();
+        if(saving?.catch)saving.catch(e=>reportError('[Reproductive] Could not save fantasy protection:',e));
+    }catch(e){reportError('[Reproductive] Could not save fantasy protection:',e);return false;}
     return true;
 }
 

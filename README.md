@@ -1,6 +1,22 @@
-# Reproductive System — expanded, per-chat, story-aware edition (v3.23.0)
+# Reproductive System — expanded, per-chat, story-aware edition (v3.24.0)
 
 An independently modified SillyTavern extension based on [Pregnancy and Menstruation by delidgi](https://github.com/delidgi/Pregnancy-and-menstruation). Original author and copyright notices remain preserved; see `LICENSE` (AGPL-3.0). This modification was developed in November 2026 and is not an official release by the original developer.
+
+## v3.24.0 — Universal fantasy rules (per chat)
+
+The v3.23.0 Pregnancy Planning Mode remains intact. This release adds optional **world-specific** reproductive compatibility and one **custom fantasy contraceptive** for each tracked carrier, alongside existing modern/historical methods. No species, herb, potion or spell has a predefined biological effect. Old chats default to unrestricted conception with no active fantasy method.
+
+**Universal fantasy world controls:** Choose Unrestricted (unchanged), Limited (0–100% of existing fertility chance), Requires magic (only when the user confirms the condition is met), Naturally incompatible (blocks automatic conception), or Plot-only (manual pregnancy). These apply to the current pairing in this chat, never globally. Descriptive fields record established conception and offspring/development lore; adult height and species labels do not imply newborn size, complications, or fertility. Existing pregnancies remain untouched. Manual pregnancy still obeys the independent Temporary Lock.
+
+**Fantasy contraception:** Enter a world-specific method name, category (herbal/alchemical/enchanted object/spell/ritual/custom), and **fictional effectiveness 0–100%**. Choose one encounter, RP hours/days/weeks, until removed/dispelled, until a confirmed story event, or indefinite until ended. Timed methods require an actual roleplay timestamp; they become ineffective on expiry without using real-world clock time. The current method is combined as another protection check in the original **per-cycle pooled conception calculation**, not a replacement pregnancy calculation. Non-fantasy contraception and its backup methods still work.
+
+**Manual and automatic events:** Configure and activate/stop methods using the controls. Automatic tracking only accepts an explicit named, completed action plus a hidden `FANTASY_CONTRACEPTION` event marker; discussion, purchasing, speculation, memories and tags without matching narrative do not activate protection. Manual changes override earlier RP events; replay across edited/deleted/swiped messages reconstructs later activation state. One-encounter markers apply only to the qualifying message. Explicit removal/dispel/ending deactivates ongoing methods. Conditional ending requires confirmation rather than being guessed.
+
+**Safety and compatibility:** All settings are saved in the current chat's native metadata and separate for Me/Bot where relevant. No old chats are retroactively scanned for fantasy protection events on installation. Species lore is user-authored, not inferred from names. This is fantasy RP gameplay logic, not real-life contraception advice.
+
+Regression tests: `node --experimental-default-type=module --test tests/*.test.mjs`. The GitHub workflow performs JS syntax and regression checks. **SillyTavern browser testing is still required** before treating this as a fully validated release.
+
+---
 
 ## v3.23.0 — Pregnancy Planning Mode (per chat and carrier)
 

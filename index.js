@@ -15,6 +15,9 @@ import { onMessageReceived, onMessageSent, renderInfoblock, markRegeneration, pr
 import { stripHiddenTags, scanFullHistory } from './scanner.js';
 import { initializeContraceptionTimeline, reconcileContraceptionTimeline, parseContraceptionEvents } from './contraception-events.js';
 import { contraceptionEventNotice } from './contraception-notices.js';
+import { getFantasyProtection } from './state.js';
+import { parseFantasyEvents } from './fantasy-rules.js';
+import { initializeFantasyTimeline, reconcileFantasyTimeline } from './fantasy-timeline.js';
 
 window.reproductiveSystemContextFilter = filterTrackerContext;
 
@@ -130,6 +133,8 @@ function loadSettings() {
 function refreshAfterChatChange(attempt = 1) {
     initializeContraceptionTimeline();
     reconcileContraceptionTimeline();
+    initializeFantasyTimeline();
+    reconcileFantasyTimeline();
     const MAX_ATTEMPTS = 6;
     const chatId = getCurrentChatId();
     syncUI();
@@ -194,6 +199,7 @@ jQuery(async () => {
         initCustomNotifications();
         setupUI();
         initializeContraceptionTimeline();
+        initializeFantasyTimeline();
         updatePromptInjection();
         // The existing glowing notifier is shared with conception/cycle alerts.
         // Only announce RP actions during NEW message events, not replay, chat load,
@@ -255,8 +261,37 @@ jQuery(async () => {
             } catch (error) { reportError('[Reproductive] contraception scene update:', error); }
         };
 
+        const fantasySeen=new WeakMap();
+        const refreshFantasy=(mode='quiet')=>{
+            try{
+                const c=SillyTavern.getContext();
+                const index=Array.isArray(c?.chat)?c.chat.length-1:-1;
+                const msg=index>=0?c.chat[index]:null;
+                const before={user:getFantasyProtection('user'),char:getFantasyProtection('char')};
+                const events=mode==='new'&&msg&&!msg.is_system?parseFantasyEvents(msg.mes):[];
+                const changed=reconcileFantasyTimeline();
+                if(changed){syncUI();updatePromptInjection();}
+                if(!events.length||!c?.chatMetadata||!getSettings()?.showNotifications)return;
+                let seen=fantasySeen.get(c.chatMetadata);
+                if(!seen){seen=new Set();fantasySeen.set(c.chatMetadata,seen);}
+                const key=index+'|'+String(msg.mes||'');
+                if(seen.has(key))return;
+                let announced=false;
+                for(const e of events){
+                    const after=getFantasyProtection(e.who);
+                    if(e.action==='use'){
+                        if(after.name.toLowerCase()!==e.name.toLowerCase()||after.duration!=='encounter')continue;
+                        showNotification(carrierName(e.who)+': one-encounter fantasy protection used','info');announced=true;
+                    }else if(JSON.stringify(before[e.who])!==JSON.stringify(after)){
+                        showNotification(carrierName(e.who)+': fantasy '+(after.active?'protection activated':'protection ended'),'info');announced=true;
+                    }
+                }
+                if(announced){seen.add(key);if(seen.size>40)seen.delete(seen.values().next().value);}
+            }catch(e){reportError('[Reproductive] fantasy scene update:',e);}
+        };
         // Scan when a new message arrives (main path)
         eventSource.on(event_types.MESSAGE_RECEIVED, () => refreshContraception('new'));
+        eventSource.on(event_types.MESSAGE_RECEIVED, () => refreshFantasy('new'));
         eventSource.on(event_types.MESSAGE_RECEIVED, onMessageReceived);
 
         // Final scan, infoblock rendering, and tag hiding.
@@ -335,6 +370,7 @@ jQuery(async () => {
             eventSource.on(event_types.GENERATION_ENDED, (messageIndex) => {
                 // Apply completed contraception events before conception is checked.
                 refreshContraception('new');
+                refreshFantasy('new');
                 // 1) Scan the full text while tags are still present
                 try { onMessageReceived(messageIndex, 'final'); } catch (e) { reportError('[Reproductive] handled exception:', e); }
                 // 2) Then strip tags and render the infoblock
@@ -356,6 +392,7 @@ jQuery(async () => {
             updatePromptInjection();
             onMessageSent(messageIndex, type);
             refreshContraception('new');
+            refreshFantasy('new');
             setTimeout(renderInfoblock, 500);
         });
 
@@ -364,6 +401,7 @@ jQuery(async () => {
             eventSource.on(event_types.MESSAGE_SWIPED, () => {
                 markRegeneration();
                 setTimeout(refreshContraception, 250);
+                setTimeout(refreshFantasy, 250);
             });
         }
         if (event_types.GENERATION_STARTED) {
@@ -378,12 +416,14 @@ jQuery(async () => {
         if (event_types.MESSAGE_EDITED) {
             eventSource.on(event_types.MESSAGE_EDITED, () => {
                 setTimeout(refreshContraception, 120);
+                setTimeout(refreshFantasy, 120);
                 setTimeout(renderInfoblock, 400);
             });
         }
         if (event_types.MESSAGE_UPDATED) {
             eventSource.on(event_types.MESSAGE_UPDATED, () => {
                 setTimeout(refreshContraception, 120);
+                setTimeout(refreshFantasy, 120);
                 setTimeout(renderInfoblock, 400);
             });
         }

@@ -4,7 +4,8 @@ import { setExtensionPrompt, extension_prompts, extension_prompt_types, extensio
 import { extensionName } from './config.js';
 import { activeProtectionMethods, contraceptionStatus } from './contraception-rules.js';
 import { pregnancyPlanMode, pregnancyPlanChancePercent, allowsAutomaticConception } from './pregnancy-planning.js';
-import { getSettings, getPregnancyData, getPartnerData, getCycleDay, isTracked, getContraception, getContraceptionDetails } from './state.js';
+import { fantasyMethodStatus, worldAllowsAutomaticConception } from './fantasy-rules.js';
+import { getFantasyProtection, getSettings, getPregnancyData, getPartnerData, getCycleDay, isTracked, getContraception, getContraceptionDetails } from './state.js';
 import { isOmegaverse, hasMenstrualCycle, hasOvulation, hasAnyTracking, canCarry, hasCycle, designationOf, cyclePhase, heatDay, heatSettings } from './omegaverse.js';
 import { pregnancyIsKnown, getPostpartum, monthsTrying, conceptionTerm, displayPregnancyWeeks, pregnancyDatingMode } from './pregnancy.js';
 import { lossCyclePaused } from './pregnancy-events.js';
@@ -150,7 +151,7 @@ function contraceptionLine(who, s, p) {
     const suffix = who === 'char' ? ':CHAR' : '';
     const method = getContraception(who);
     const details = getContraceptionDetails(who);
-    const active = activeProtectionMethods(method, details, p.rpDate).map(x => x.method);
+    const active = activeProtectionMethods(method, details, p.rpDate, [], getFantasyProtection(who)).map(x => x.method);
     const status = contraceptionStatus(method, details, p.rpDate);
     const hint = hormoneCycleHint(method, status);
     const note = (status.reason ? ` Status: ${status.reason}.` : '') + (hint ? ` ${hint}` : '');
@@ -220,6 +221,23 @@ export function getBasePrompt() {
         if(traits)b+=`${who} established parental traits: ${traits.slice(0,850)}.\n`;
     }
     b += active.map(w => carrierCycleLine(w, s)).join(' | ') + '\n';
+    b += '[UNIVERSAL FANTASY RULES] Only the player\'s per-chat world settings establish cross-species compatibility, magical exceptions, conception limits, and offspring development. Do not infer incompatibility, danger, fetus size, miscarriage, or hybrid traits from species names or adult height.\n';
+    b += 'Pairing compatibility='+s.worldCompatibilityMode+
+        (s.worldCompatibilityMode==='limited'?' ('+s.worldCompatibilityPercent+'% of normal fertility exposure)':'')+
+        (s.worldCompatibilityMode==='magic'?' (player-confirmed condition met='+!!s.worldMagicConditionMet+')':'')+'.\n';
+    if(!worldAllowsAutomaticConception(s))b+='[OOC WORLD RULE] No new automatic conception or AI pregnancy-state tags for this pairing; manual pregnancy is still controlled by the player.\n';
+    if(s.worldCompatibilityNotes)b+='Established world conception lore: '+s.worldCompatibilityNotes+'\n';
+    if(s.worldOffspringNotes)b+='Established offspring/gestation lore (do not extrapolate): '+s.worldOffspringNotes+'\n';
+    for(const who of active){
+        const m=getFantasyProtection(who), status=fantasyMethodStatus(m,p.rpDate);
+        if(!m.name)continue;
+        b+=who+' fantasy contraception: '+m.name+' ('+m.category+'), fictional effectiveness='+m.effectiveness+'%, duration='+m.duration+
+            (['hours','days','weeks'].includes(m.duration)?' '+m.durationValue:'')+
+            ', active now='+status.active+'. Only the extension determines protection; never invent activation, expiry, failure or species effects.\n';
+        if(m.speciesNotes)b+='Established method species lore: '+m.speciesNotes+'\n';
+        if(m.endCondition)b+='Confirmed ending condition: '+m.endCondition+'\n';
+        b+='For a completed on-page action involving this exact named method, emit <!-- [FANTASY_CONTRACEPTION:{"who":"'+who+'","action":"activate","name":'+JSON.stringify(m.name)+'}] -->. Use action=deactivate only after confirmed removal, dispelling or ending. For encounter-only use, action=use only in that sexual encounter. Never mark discussion, purchase, plans, flashbacks or speculation.\n';
+    }
     b += `[CONTRACEPTION EVENTS — all methods] Emit hidden markers only for COMPLETED events for the correct carrier. Format: <!-- [CONTRACEPTION_EVENT:{"who":"user","action":"start","method":"iud"}] -->. who=user for {{user}}, char for {{char}}.
 `;
     b += `Available method IDs: condom, pill, iud, implant, injection, patch, ring, internal_condom, diaphragm, cervical_cap, spermicide, withdrawal, fertility_awareness, historical_condom, historical_sponge.

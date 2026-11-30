@@ -11,7 +11,7 @@ const card=ui.slice(a,b),summary=ui.slice(x,y);
 const c={isPregnant:true,pregnancyKnown:false,cycleDay:8,conceptionDate:'2026-11-15T00:00:00Z',rpDate:'2027-01-16T08:24:00Z',_dynamic:{_owner:'user',note:'Calling him husband casually'}};
 const s={trackFor:'user',tryingToConceive:true};
 const mocks={
- getSettings:()=>s,getPregnancyData:()=>c,getCycleDay:()=>c.cycleDay,
+ getSettings:()=>s,getPregnancyData:()=>c,getCycleDay:()=>c.cycleDay,getPausedCycleDay:()=>c.cycleDay,
  pregnancyIsKnown:p=>!!p.pregnancyKnown,getPostpartum:()=>null,lossCyclePaused:()=>false,hasCycle:()=>true,
  isOmegaverse:()=>false,roleLabel:()=>'',cycleLength:()=>28,bleedingDays:()=>5,
  hasMenstrualCycle:()=>true,hasOvulation:()=>true,
@@ -53,7 +53,7 @@ test('existing pregnancy-discovery switch is preserved',()=>{
 });
 test('quick panel hides manual day-setter during pregnancy',()=>{
  assert.match(ui,/\(!isTracked\('user'\)\) \? '' : p\.isPregnant/);
- assert.match(ui,/Cycle paused; day not changed/);
+ assert.match(ui,/Cycle paused due to pregnancy/);
 });
 test('biological cycle setter still rejects pregnant updates',()=>{
  const a=handler.indexOf('export function setManualCycleDay('), b=handler.indexOf('\nexport function refreshRegenSnapshot(',a);

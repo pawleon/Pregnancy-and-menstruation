@@ -1,0 +1,142 @@
+// Run: node --experimental-default-type=module --test tests/pregnancy-planning.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {
+  pregnancyPlanMode, pregnancyPlanChancePercent, allowsAutomaticConception,
+  allowsManualConception, planningAdjustedChance, allowHistoricalConception
+} from '../pregnancy-planning.js';
+
+const pregnancyCode=readFileSync(new URL('../pregnancy.js',import.meta.url),'utf8');
+const uiCode=readFileSync(new URL('../ui.js',import.meta.url),'utf8');
+const stateCode=readFileSync(new URL('../state.js',import.meta.url),'utf8');
+const scanCode=readFileSync(new URL('../scanner.js',import.meta.url),'utf8');
+const promptCode=readFileSync(new URL('../prompts.js',import.meta.url),'utf8');
+function functionSlice(start,end){
+  const a=pregnancyCode.indexOf(start),b=pregnancyCode.indexOf(end,a+start.length);
+  assert.ok(a>=0&&b>a,'Missing function '+start);
+  return pregnancyCode.slice(a,b).replace(/\bexport function/g,'function');
+}
+const isolated=[
+  functionSlice('export function checkConception(', 'export function terminatePregnancy('),
+  functionSlice('export function partnerCheckConception(', 'export function partnerBirth('),
+  functionSlice('export function createPregnancyFromWeeks(', 'export function createPregnancyFromStateTag('),
+  functionSlice('export function createPregnancyFromStateTag(', 'export function startManualPregnancy('),
+  functionSlice('export function startManualPregnancy(', 'function fmtAgeShort('),
+  functionSlice('export function startPartnerPregnancy(', 'export function resetPartnerPregnancy('),
+].join('\n');
+function harness(patch={}){
+  const settings={
+    isEnabled:true,showNotifications:false,hiddenPregnancy:true,pregnancyDatingMode:'obstetric',
+    pregnancyPlanModeUser:'natural',pregnancyPlanModeChar:'natural',
+    pregnancyPlanChanceUser:25,pregnancyPlanChanceChar:25,...patch
+  };
+  const user={isPregnant:false,hasBaby:false,rpDate:null,cycleDay:8,pregnancyKnown:false};
+  const char={isPregnant:false,hasBaby:false,cycleDay:8,pregnancyKnown:false};
+  const exposures=[],saved={count:0};
+  const deps={
+    getSettings:()=>settings,getPregnancyData:()=>user,getPartnerData:()=>char,
+    canCarry:()=>true,getCycleDay:()=>8,getCycleModifier:()=>1,
+    cycleLength:()=>28,bleedingDays:()=>5,hasMenstrualCycle:()=>true,
+    hasOvulation:()=>true,heatDay:()=>null,heatSettings:()=>({fertility:'none'}),
+    isOmegaverse:()=>false,getPostpartum:()=>null,CHANCES:{base:20},
+    getContraception:()=> 'none',getContraceptionDetails:()=>({}),
+    protectionRoll:()=>({methods:[],protected:false}),
+    addConceptionExposure:(carrier,who,root,day,chance)=>{
+      exposures.push({who,chance});
+      return {roll:100,chance,exposures:[{chance}],cycleKey:'test'};
+    },
+    roll:()=>1,clearConceptionPool:carrier=>{carrier._conceptionPool=null;},
+    saveSettingsDebounced:()=>{saved.count++;},_syncUI:()=>{},
+    _updatePromptInjection:()=>{},refreshSnap:()=>{},showNotification:()=>{},
+    L:()=>'',formatFetusCount:()=>'',assignFetalGenomes:()=>{},
+    calculateWeeksFromDates:()=>({weeks:0}),carrierName:who=>who,
+    allowsAutomaticConception,allowsManualConception,planningAdjustedChance,
+  };
+  const api=new Function(...Object.keys(deps),
+    isolated+'; return {checkConception,partnerCheckConception,createPregnancyFromWeeks,'+
+    'createPregnancyFromStateTag,startManualPregnancy,startPartnerPregnancy};'
+  )(...Object.values(deps));
+  return {settings,user,char,exposures,saved,api};
+}
+test('old chats default to natural conception independently for each carrier',()=>{
+  assert.equal(pregnancyPlanMode({},'user'),'natural');
+  assert.equal(pregnancyPlanMode({},'char'),'natural');
+  assert.equal(pregnancyPlanChancePercent({},'user'),25);
+  const e=harness();
+  assert.equal(e.api.checkConception().exposureChance,20);
+  assert.equal(e.api.partnerCheckConception().exposureChance,20);
+});
+for(const mode of ['plot','locked']){
+  test(mode+' blocks all four automatic pathways',()=>{
+    const e=harness({pregnancyPlanModeUser:mode,pregnancyPlanModeChar:mode});
+    assert.equal(e.api.checkConception(),null);
+    assert.equal(e.api.partnerCheckConception(),null);
+    assert.equal(e.api.createPregnancyFromWeeks(2),false);
+    assert.equal(e.api.createPregnancyFromStateTag({conceptionDate:'2026-11-01'}),false);
+    assert.equal(e.user.isPregnant,false);
+    assert.equal(e.char.isPregnant,false);
+    assert.deepEqual(e.exposures,[]);
+  });
+}
+test('locked mode also blocks manual starts for both carriers',()=>{
+  const e=harness({pregnancyPlanModeUser:'locked',pregnancyPlanModeChar:'locked'});
+  assert.equal(e.api.startManualPregnancy('2026-11-01T00:00:00Z',1),false);
+  assert.equal(e.api.startPartnerPregnancy('2026-11-01T00:00:00Z',1),false);
+  assert.equal(e.user.isPregnant,false);
+  assert.equal(e.char.isPregnant,false);
+});
+test('plot-controlled mode permits manual starts for both carriers',()=>{
+  const e=harness({pregnancyPlanModeUser:'plot',pregnancyPlanModeChar:'plot'});
+  assert.equal(e.api.startManualPregnancy('2026-11-01T00:00:00Z',1).isPregnant,true);
+  assert.equal(e.api.startPartnerPregnancy('2026-11-01T00:00:00Z',1).isPregnant,true);
+  assert.equal(e.user.pregnancyKnown,false);
+  assert.equal(e.char.pregnancyKnown,false);
+});
+test('reduced chance modifies existing pool exposure, not a separate conception system',()=>{
+  const e=harness({pregnancyPlanModeUser:'reduced',pregnancyPlanModeChar:'reduced',
+    pregnancyPlanChanceUser:25,pregnancyPlanChanceChar:50});
+  assert.equal(e.api.checkConception().exposureChance,5);
+  assert.equal(e.api.partnerCheckConception().exposureChance,10);
+  assert.deepEqual(e.exposures,[{who:'user',chance:5},{who:'char',chance:10}]);
+});
+test('planning settings are carrier-specific and chance remains bounded',()=>{
+  const s={pregnancyPlanModeUser:'locked',pregnancyPlanModeChar:'reduced',
+    pregnancyPlanChanceUser:10,pregnancyPlanChanceChar:50};
+  assert.equal(allowsAutomaticConception(s,'user'),false);
+  assert.equal(allowsAutomaticConception(s,'char'),true);
+  assert.equal(planningAdjustedChance(s,'char',20),10);
+  assert.equal(planningAdjustedChance(s,'user',20),20);
+  assert.equal(planningAdjustedChance({...s,pregnancyPlanChanceChar:1},'char',100),1);
+});
+test('mode changes never clear existing pregnancies on a conception check',()=>{
+  const e=harness({pregnancyPlanModeUser:'locked'});
+  e.user.isPregnant=true;e.user.conceptionDate='2026-11-01T00:00:00Z';
+  e.user.pregnancyWeeks=2;e.user.pregnancyKnown=false;
+  assert.equal(e.api.checkConception(),null);
+  assert.equal(e.user.isPregnant,true);
+  assert.equal(e.user.pregnancyWeeks,2);
+  assert.equal(e.user.pregnancyKnown,false);
+  assert.equal(e.user.conceptionDate,'2026-11-01T00:00:00Z');
+});
+test('historical rescan respects the explicit resume cutoff',()=>{
+  const s={pregnancyPlanAutoSinceUser:13,pregnancyPlanAutoSinceChar:25};
+  assert.equal(allowHistoricalConception(s,'user',12),false);
+  assert.equal(allowHistoricalConception(s,'user',13),true);
+  assert.equal(allowHistoricalConception(s,'char',13),false);
+  assert.equal(allowHistoricalConception({},'char',1),true);
+});
+test('integration: per-chat settings, UI, prompt, and all rescan sources wired',()=>{
+  assert.match(stateCode,/pregnancyPlanModeUser: 'natural'/);
+  assert.match(stateCode,/pregnancyPlanAutoSinceChar: 0/);
+  assert.match(uiCode,/Pregnancy planning — per chat/);
+  assert.match(uiCode,/repro-plan-mode-\$\{who\}/);
+  assert.match(uiCode,/carrier\._conceptionPool=null/);
+  assert.match(uiCode,/refreshRegenSnapshot\(\)/);
+  assert.match(uiCode,/if\(!allowsManualConception\(getSettings\(\),who\)\)/);
+  assert.match(scanCode,/tagResult\.vaginal_ejaculation_occurred && !allowHistoricalConception/);
+  assert.match(scanCode,/tagResult\.char_conception && !allowHistoricalConception/);
+  assert.match(scanCode,/!plotLoss && allowHistoricalConception\(s,'user',i\+1\)/);
+  assert.match(promptCode,/OOC CONCEPTION RULE/);
+  assert.match(promptCode,/No CONCEPTION_CHECK marker/);
+});

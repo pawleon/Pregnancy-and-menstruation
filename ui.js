@@ -49,6 +49,7 @@ import { contraceptionStatus, activeProtectionMethods } from './contraception-ru
 import { showNotification } from './notifications.js';
 import { recordManualPregnancyEvent, resumeLossRecovery, setLossRecoveryBleeding, lossCyclePaused, removeIncorrectPregnancyComplication } from './pregnancy-events.js';
 import { CONDITIONS } from './pregnancy-event-guards.js';
+import { pregnancyPlanMode, pregnancyPlanChancePercent, allowsManualConception } from './pregnancy-planning.js';
 
 function ic(n) { return `<i class="fa-solid ${n}"></i>`; }
 
@@ -1278,6 +1279,25 @@ export function syncUI() {
 
     const hiddenPreg = el('repro-hidden-preg');
     const chatOptionsEnabled = canSetChatOptions();
+    for (const who of ['user','char']) {
+        const row=el('repro-plan-row-'+who);
+        if(row) row.style.display=isTracked(who)&&canCarry(s,who)?'flex':'none';
+        const mode=pregnancyPlanMode(s,who);
+        const modeSelect=el('repro-plan-mode-'+who);
+        if(modeSelect){ modeSelect.value=mode; modeSelect.disabled=!chatOptionsEnabled; }
+        const chance=el('repro-plan-chance-'+who);
+        if(chance){
+            chance.value=pregnancyPlanChancePercent(s,who);
+            chance.disabled=!chatOptionsEnabled || mode!=='reduced';
+            chance.closest('.repro-plan-reduction')?.style.setProperty('display',mode==='reduced'?'flex':'none');
+        }
+        const status=el('repro-plan-status-'+who);
+        if(status)status.textContent=(who==='user'?'Me':'Bot')+': '+
+            (mode==='locked'?'No new pregnancy until unlocked':
+            mode==='plot'?'Only manual pregnancy starts':
+            mode==='reduced'?pregnancyPlanChancePercent(s,who)+'% of normal conception chance':
+            'Existing natural conception chance');
+    }
     for (const id of ['repro-trackfor', 'repro-carrier-mode',
                       'repro-hidden-preg', 'repro-duration', 'repro-duration-custom']) {
         const control = el(id);
@@ -1822,6 +1842,26 @@ export function setupUI() {
                 <button id="repro-partner-cycle-set" class="menu_button">Set bot cycle day</button>
             </div>
             <hr>
+            <details id="repro-pregnancy-plan-panel" style="border:1px solid var(--SmartThemeBorderColor);border-radius:7px;padding:7px;margin:7px 0">
+                <summary style="cursor:pointer;font-size:11px;font-weight:600">Pregnancy planning — per chat (OOC)</summary>
+                <div style="font-size:10px;opacity:.8;margin:6px 0">Choose when pregnancy is allowed. This is a story control, not contraception, infertility, or an in-world fact. Existing pregnancies and cycles stay unchanged.</div>
+                ${['user','char'].map(who=>`
+                    <div id="repro-plan-row-${who}" style="display:flex;flex-direction:column;gap:4px;margin:6px 0 8px">
+                        <label for="repro-plan-mode-${who}" style="font-size:10px;font-weight:600">${who==='user'?'Me':'Bot'} — conception mode</label>
+                        <select id="repro-plan-mode-${who}" class="text_pole" style="width:100%">
+                            <option value="natural">Natural — existing calculation</option>
+                            <option value="reduced">Reduced — lower conception chance</option>
+                            <option value="plot">Plot-controlled — manual start only</option>
+                            <option value="locked">Temporary lock — no new pregnancy</option>
+                        </select>
+                        <div class="repro-plan-reduction" style="display:none;align-items:center;gap:6px">
+                            <label for="repro-plan-chance-${who}" style="font-size:10px;flex:1">Relative chance (% of normal)</label>
+                            <input id="repro-plan-chance-${who}" class="text_pole" type="number" min="1" max="100" step="1" value="25" style="width:68px;min-width:0">
+                        </div>
+                        <div id="repro-plan-status-${who}" style="font-size:10px;opacity:.8"></div>
+                    </div>`).join('')}
+                <div style="font-size:10px;opacity:.75">Plot-controlled permits the Manual pregnancy / baby button. Temporary lock also blocks manual starts until switched off. Changing modes clears only pending conception rolls, never a current pregnancy.</div>
+            </details>
             <label class="checkbox_label" title="Hide unconfirmed pregnancy; use tests, disclosure, and current scene facts"><input type="checkbox" id="repro-hidden-preg"><span>Hidden pregnancy (test)</span></label>
             <label style="font-size:10px;display:block;margin:6px 0">Pregnancy week convention
               <select id="repro-pregnancy-dating" class="text_pole" style="width:100%">
@@ -2368,6 +2408,40 @@ export function setupUI() {
             if (e.key === 'Enter') { e.preventDefault(); applyPartnerCycle(); }
         });
         $('#repro-hidden-preg').on('change', function() { getSettings().hiddenPregnancy = this.checked; refreshAll(); });
+        // Per-chat, per-carrier OOC conception controls. Changes never touch
+        // reproductive biology, existing pregnancies, or the other carrier.
+        const updatePregnancyPlanning = (who, field, newValue) => {
+            if(!canSetChatOptions() || !getCurrentChatId()){
+                showNotification('Open a saved chat before changing pregnancy planning','warning');
+                syncUI();return;
+            }
+            const s=getSettings(), suf=who==='char'?'Char':'User';
+            const key=field==='mode'?'pregnancyPlanMode'+suf:'pregnancyPlanChance'+suf;
+            const before=s[key];
+            if(before===newValue){syncUI();return;}
+            s[key]=newValue;
+            if(s[key]!==newValue){showNotification('Could not save pregnancy planning setting','warning');syncUI();return;}
+            const carrier=who==='char'?getPartnerData():getPregnancyData();
+            // A fresh mode/rate must not inherit exposures under an older rule.
+            carrier._conceptionPool=null;
+            const context=typeof SillyTavern?.getContext==='function'?SillyTavern.getContext():null;
+            const nextPos=(context?.chat?.length||0)+1;
+            // Prevent full-history rescans from conceiving on old RP encounters.
+            s['pregnancyPlanAutoSince'+suf]=nextPos;
+            refreshRegenSnapshot();
+            refreshAll();
+            if(s.showNotifications)showNotification(carrierName(who)+': pregnancy planning updated (OOC)','info');
+        };
+        for(const who of ['user','char']){
+            $('#repro-plan-mode-'+who).on('change',function(){
+                updatePregnancyPlanning(who,'mode',this.value);
+            });
+            $('#repro-plan-chance-'+who).on('change',function(){
+                const n=Math.max(1,Math.min(100,Math.round(Number(this.value)||25)));
+                this.value=n;
+                updatePregnancyPlanning(who,'chance',n);
+            });
+        }
         const notifyManualContraception = (who, field, value) => {
             const notice = manualContraceptionNotice(carrierName(who), field, value);
             if (notice) showNotification(notice.message, notice.type);
@@ -2661,9 +2735,15 @@ export function setupUI() {
             }
             // Internal implementation note.
             const who = $('#repro-manual-who').val() || 'user';
+            if(!allowsManualConception(getSettings(),who)){
+                showNotification('Pregnancy locked for '+carrierName(who)+'. Change to Plot-controlled or Natural first.','warning');
+                return;
+            }
             const secondParent = String($('#repro-manual-second-parent').val() || '').trim();
-            if (who === 'char') startPartnerPregnancy(conceptionDate.toISOString(), fetus, sexArr, secondParent);
-            else startManualPregnancy(conceptionDate.toISOString(), fetus, sexArr, secondParent);
+            const started=who==='char'
+                ? startPartnerPregnancy(conceptionDate.toISOString(), fetus, sexArr, secondParent)
+                : startManualPregnancy(conceptionDate.toISOString(), fetus, sexArr, secondParent);
+            if(!started){showNotification('Manual pregnancy was not started','warning');return;}
             syncUI();
             updatePromptInjection();
             setTimeout(() => { import('./message-handler.js').then(m => m.renderInfoblock()); }, 100);

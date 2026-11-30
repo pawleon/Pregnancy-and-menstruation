@@ -1,6 +1,29 @@
-# Reproductive System — expanded, per-chat, story-aware edition (v3.20)
+# Reproductive System — expanded, per-chat, story-aware edition (v3.23.0)
 
 An independently modified SillyTavern extension based on [Pregnancy and Menstruation by delidgi](https://github.com/delidgi/Pregnancy-and-menstruation). Original author and copyright notices remain preserved; see `LICENSE` (AGPL-3.0). This modification was developed in November 2026 and is not an official release by the original developer.
+
+## v3.23.0 — Pregnancy Planning Mode (per chat and carrier)
+
+Open **Reproductive System → Pregnancy planning — per chat (OOC)**. Controls are separate for **Me** and **Bot**, and appear only for currently tracked carriers. No changes are made to existing chat settings on installation; existing chats default to **Natural** until explicitly changed.
+
+- **Natural:** the existing per-cycle pooled conception calculation runs unchanged.
+- **Reduced:** choose a relative conception chance from 1–100% (default **25% of the original chance**, not 25 percentage points or an independent pregnancy roll). The factor is applied to each encounter's fertility-adjusted exposure **before** the established cycle pool and contraception calculation. It works independently for each carrier.
+- **Plot-controlled:** disables automatic conception checks, automatic pregnancy-week recognition and AI pregnancy-state tags. Pregnancy may still be explicitly started through **Manual pregnancy / baby**.
+- **Temporary lock:** prevents *all new pregnancies*, including manual starts, until the player selects another mode. Existing pregnancy and babies remain untouched. This is an out-of-character story control, **not** an implied magical contraceptive, medical infertility, or a limitation on narrative intimacy.
+
+The mode and reduction percentage are saved **per chat**. Changing them clears only that carrier's pending conception pool, never their menstrual cycle, RP time, pregnancy, fetus details, existing conception date, hidden knowledge, or the other carrier's state. A per-chat historical scan cutoff prevents earlier intimate scenes from being reinterpreted as new conceptions after re-enabling automatic conception. The model prompt receives a short private story rule and is told not to create pregnancy outcomes or technical tags while automatic conception is disabled. Already established pregnancies still advance normally.
+
+**For an early-RP cat demi-human × giant couple:** set **Me → Temporary lock** now. When you're ready for a hybrid pregnancy, select **Plot-controlled** and use **Manual pregnancy / baby**, or select **Natural** / **Reduced** to resume automatic conception. This does not automatically change genetics, species compatibility, or fetal size.
+
+**Scope:** this release implements pregnancy-planning controls only. Fantasy herbal remedies, magical potions, charms, and spells remain a separately planned contraception feature; no real-world contraceptive effectiveness is claimed.
+
+Regression checks:
+```sh
+node --experimental-default-type=module --test tests/pregnancy-planning.test.mjs
+```
+Tests cover Me/Bot independence, all automatic start routes, manual approval and lock, reduced probability through the same conception pool, preserved pregnancy dating, and historical rescan protections. Browser testing inside SillyTavern is still required.
+
+---
 
 ## What's new
 

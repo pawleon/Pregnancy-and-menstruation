@@ -53,6 +53,13 @@ const CHAT_OPTION_DEFAULTS = Object.freeze({
     sexUser: 'unspecified', sexChar: 'unspecified',
     postpartumReturnModeUser: 'estimated', postpartumReturnModeChar: 'estimated',
     postpartumReturnDaysUser: 90, postpartumReturnDaysChar: 90,
+    // OOC conception controls are per chat and per carrier, not contraception.
+    pregnancyPlanModeUser: 'natural',
+    pregnancyPlanModeChar: 'natural',
+    pregnancyPlanChanceUser: 25,
+    pregnancyPlanChanceChar: 25,
+    pregnancyPlanAutoSinceUser: 0,
+    pregnancyPlanAutoSinceChar: 0,
     complicationWarningSource: 'plot',
     complicationNotifications: true,
     _birthBlockedUntilUser: null,
@@ -87,6 +94,12 @@ function normalizeChatOption(key, value) {
     if (/^postpartumReturnMode(User|Char)$/.test(key))return ['estimated','custom','manual'].includes(value)?value:'estimated';
     if (/^postpartumReturnDays(User|Char)$/.test(key))return Number.isInteger(value)&&value>=1&&value<=3650?value:90;
     if (key === 'pregnancyDatingMode') return ['conception','obstetric'].includes(value) ? value : 'conception';
+    if (key === 'pregnancyPlanModeUser' || key === 'pregnancyPlanModeChar')
+        return ['natural', 'reduced', 'plot', 'locked'].includes(value) ? value : 'natural';
+    if (key === 'pregnancyPlanChanceUser' || key === 'pregnancyPlanChanceChar')
+        return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100 ? value : 25;
+    if (key === 'pregnancyPlanAutoSinceUser' || key === 'pregnancyPlanAutoSinceChar')
+        return Number.isSafeInteger(value) && value >= 0 ? value : 0;
     if (key === 'complicationWarningSource') return ['plot','plot_scheduled','manual'].includes(value) ? value : 'plot';
     if (key === 'complicationNotifications') return typeof value === 'boolean' ? value : true;
     if (key === 'babyDevelopmentRate') {

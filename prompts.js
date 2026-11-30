@@ -3,6 +3,7 @@ import { reportError } from './diagnostics.js';
 import { setExtensionPrompt, extension_prompts, extension_prompt_types, extension_prompt_roles } from '../../../../script.js';
 import { extensionName } from './config.js';
 import { activeProtectionMethods, contraceptionStatus } from './contraception-rules.js';
+import { pregnancyPlanMode, pregnancyPlanChancePercent, allowsAutomaticConception } from './pregnancy-planning.js';
 import { getSettings, getPregnancyData, getPartnerData, getCycleDay, isTracked, getContraception, getContraceptionDetails } from './state.js';
 import { isOmegaverse, hasMenstrualCycle, hasOvulation, hasAnyTracking, canCarry, hasCycle, designationOf, cyclePhase, heatDay, heatSettings } from './omegaverse.js';
 import { pregnancyIsKnown, getPostpartum, monthsTrying, conceptionTerm, displayPregnancyWeeks, pregnancyDatingMode } from './pregnancy.js';
@@ -142,6 +143,10 @@ function tryingBlock(s, p) {
 function contraceptionLine(who, s, p) {
     const c = who === 'char' ? getPartnerData() : p;
     if (c.isPregnant || !canCarry(s, who)) return '';
+    if(!allowsAutomaticConception(s,who)){
+        const mode=pregnancyPlanMode(s,who);
+        return `${who}: OOC pregnancy planning=${mode}; no new automatic pregnancy or pregnancy-state tags. No CONCEPTION_CHECK marker while this mode is active. This is player-only story control, not an in-world contraceptive, condition, or knowledge.\n`;
+    }
     const suffix = who === 'char' ? ':CHAR' : '';
     const method = getContraception(who);
     const details = getContraceptionDetails(who);
@@ -195,6 +200,15 @@ export function getBasePrompt() {
     b += 'Keep narration and RP_STATUS consistent with the scene\'s final date and cycle state. Do not repeat stale values when time has advanced; do not invent changes when it hasn\'t.\n';
     b += 'Identity: {{user}}=player, {{char}}=bot. Keep their states separate. Do not reveal private tracker facts without scene evidence.\n';
     b += active.map(w=>`${w}: sex=${s[w==='char'?'sexChar':'sexUser']||'unspecified'}, canCarry=${canCarry(s,w)}, bleeds=${hasMenstrualCycle(s,w)}, ovulates=${hasOvulation(s,w)}`).join(' | ')+'\n';
+    for(const who of active){
+        const carrier=who==='char'?getPartnerData():p;
+        if(!canCarry(s,who)||carrier.isPregnant)continue;
+        const mode=pregnancyPlanMode(s,who);
+        if(mode==='locked'||mode==='plot')
+            b+=`[OOC CONCEPTION RULE] ${who}=${mode}. Do not establish a new pregnancy in narrative, status, or hidden event tags; no new conception is permitted by this player-only rule. Do not portray a fictional biological condition.\n`;
+        else if(mode==='reduced')
+            b+=`[OOC CONCEPTION RULE] ${who}=reduced (${pregnancyPlanChancePercent(s,who)}% of normal simulation chance). Do not describe this as in-world infertility or magical protection. Only the extension decides outcomes.\n`;
+    }
     if (isOmegaverse(s)) b += active.map(w => {
         const cfg=heatSettings(s,w),state=w==='char'?getPartnerData():p;
         const h=heatDay(s,w,state.cycleDay||1,p.rpDate);

@@ -2,6 +2,7 @@ import { cycleLength, bleedingDays, pregnancyLength, fertileDays, advanceCycle, 
 import { getContraception, getContraceptionDetails, getSettings } from './state.js';
 import { parseContraceptionEvents } from './contraception-events.js';
 import { parsePregnancyPlotEvents } from './pregnancy-event-guards.js';
+import { allowHistoricalConception } from './pregnancy-planning.js';
 // ═══════════════════════════════════════════
 // Internal implementation note.
 // ═══════════════════════════════════════════
@@ -779,6 +780,13 @@ export async function scanFullHistory() {
             }
             const plotLoss=plotEvents.some(e=>['loss','partial','termination','stillbirth'].includes(e.kind));
             if (tagResult) {
+                // An OOC lock or reduced-mode change starts a new conception
+                // window; previously written RP messages never become fresh
+                // conception events when the player later enables pregnancy.
+                if(tagResult.vaginal_ejaculation_occurred && !allowHistoricalConception(s,'user',i+1))
+                    tagResult.vaginal_ejaculation_occurred=false;
+                if(tagResult.char_conception && !allowHistoricalConception(s,'char',i+1))
+                    tagResult.char_conception=false;
                 if (/<!--\s*\[STILLBIRTH(?::CHAR)?\]\s*-->/i.test(text)) {
                     tagResult.birth_occurred=false;
                     tagResult.char_birth=false;
@@ -795,7 +803,7 @@ export async function scanFullHistory() {
 
                 if (tagResult.vaginal_ejaculation_occurred) {
                     applyScanResult(tagResult);
-                    stats.conceptions++;
+                    if(getPregnancyData().isPregnant) stats.conceptions++;
                 } else if (tagResult.birth_occurred && p2.isPregnant) {
                     applyScanResult({ ...tagResult, _silent: true });
                     stats.births++;
@@ -820,7 +828,7 @@ export async function scanFullHistory() {
                 const c = getPartnerData();
                 if (tagResult.char_conception && !c.isPregnant) {
                     partnerCheckConception();
-                    stats.charConceptions++;
+                    if(c.isPregnant) stats.charConceptions++;
                 }
                 if (tagResult.char_sex_revealed && c.isPregnant && !c.fetusSexRevealed) {
                     if (tagResult.revealed_sexes?.length) {
@@ -839,7 +847,7 @@ export async function scanFullHistory() {
             // Internal implementation note.
             {
                 const p3 = getPregnancyData();
-                if (!p3.isPregnant && !plotLoss) {
+                if (!p3.isPregnant && !plotLoss && allowHistoricalConception(s,'user',i+1)) {
                     const pregState = scanPregnancyStateTag(text);
                     if (pregState && createPregnancyFromStateTag(pregState, { notify: false })) {
                         stats.conceptions++;
@@ -850,7 +858,7 @@ export async function scanFullHistory() {
             // Internal implementation note.
             {
                 const p4 = getPregnancyData();
-                if (!p4.isPregnant && !plotLoss) {
+                if (!p4.isPregnant && !plotLoss && allowHistoricalConception(s,'user',i+1)) {
                     const weeksData = scanWeeksFromText(text);
                     if (weeksData && createPregnancyFromWeeks(weeksData.weeks, { notify: false })) {
                         stats.conceptions++;

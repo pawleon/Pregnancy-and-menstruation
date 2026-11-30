@@ -1280,6 +1280,46 @@ export function syncUI() {
     }
 
 
+    // Read only this chat's lore and active fantasy contraception; never mutate
+    // the state during a render, even if the method expired in RP time.
+    const fantasySettings=getSettings(), fantasyChatEnabled=canSetChatOptions();
+    const wm=el('repro-world-mode');
+    if(wm){wm.value=fantasySettings.worldCompatibilityMode;wm.disabled=!fantasyChatEnabled;}
+    const wp=el('repro-world-percent');
+    if(wp){wp.value=fantasySettings.worldCompatibilityPercent;wp.disabled=!fantasyChatEnabled;}
+    const wpm=el('repro-world-percent-wrap');
+    if(wpm)wpm.style.display=fantasySettings.worldCompatibilityMode==='limited'?'block':'none';
+    const wmagic=el('repro-world-magic');
+    if(wmagic){wmagic.checked=fantasySettings.worldMagicConditionMet===true;wmagic.disabled=!fantasyChatEnabled;}
+    const wmw=el('repro-world-magic-wrap');
+    if(wmw)wmw.style.display=fantasySettings.worldCompatibilityMode==='magic'?'flex':'none';
+    const wn=el('repro-world-notes');
+    if(wn){wn.value=fantasySettings.worldCompatibilityNotes;wn.disabled=!fantasyChatEnabled;}
+    const wo=el('repro-world-offspring');
+    if(wo){wo.value=fantasySettings.worldOffspringNotes;wo.disabled=!fantasyChatEnabled;}
+    const flast=el('repro-fantasy-last');
+    if(flast)flast.textContent=getLastFantasyEvent()?'Last confirmed RP fantasy change — '+getLastFantasyEvent():'';
+    for(const who of ['user','char']){
+        const row=el('repro-fantasy-row-'+who);
+        if(row)row.style.display=isTracked(who)&&canCarry(fantasySettings,who)?'flex':'none';
+        const m=getFantasyProtection(who);
+        for(const field of ['name','category','effectiveness','duration','durationValue','endCondition','speciesNotes']){
+            const input=el('repro-fantasy-'+field+'-'+who);
+            if(input){input.value=m[field];input.disabled=!fantasyChatEnabled;}
+        }
+        const timed=['hours','days','weeks'].includes(m.duration);
+        const valueField=el('repro-fantasy-durationValue-'+who);
+        if(valueField?.closest('.repro-fantasy-duration-value'))
+            valueField.closest('.repro-fantasy-duration-value').style.display=timed?'block':'none';
+        const activeField=el('repro-fantasy-active-'+who);
+        if(activeField){activeField.checked=m.active;activeField.disabled=!fantasyChatEnabled||!m.name||m.effectiveness<=0;}
+        const status=el('repro-fantasy-status-'+who);
+        if(status){
+            const st=fantasyMethodStatus(m,getPregnancyData().rpDate);
+            status.textContent=m.name?(st.active?'Active protection: '+m.effectiveness+'% (fictional)':
+                'Inactive: '+st.reason)+(m.expiresAt?' · Expires (RP): '+m.expiresAt:''):'No custom fantasy protection configured';
+        }
+    }
     const hiddenPreg = el('repro-hidden-preg');
     const chatOptionsEnabled = canSetChatOptions();
     for (const who of ['user','char']) {
@@ -2515,6 +2555,63 @@ export function setupUI() {
                 const n=Math.max(1,Math.min(100,Math.round(Number(this.value)||25)));
                 this.value=n;
                 updatePregnancyPlanning(who,'chance',n);
+            });
+        }
+        const changeWorldRule=(field,value)=>{
+            if(!canSetChatOptions())return;
+            const s=getSettings();
+            if(s[field]===value)return;
+            s[field]=value;
+            if(s[field]!==value){showNotification('World rule was not saved','warning');syncUI();return;}
+            if(['worldCompatibilityMode','worldCompatibilityPercent','worldMagicConditionMet'].includes(field)){
+                const c=SillyTavern.getContext(),nextPos=(c?.chat?.length||0)+1;
+                for(const who of ['user','char']){
+                    (who==='user'?getPregnancyData():getPartnerData())._conceptionPool=null;
+                    s['pregnancyPlanAutoSince'+(who==='char'?'Char':'User')]=nextPos;
+                }
+                refreshRegenSnapshot();
+            }
+            refreshAll();
+        };
+        $('#repro-world-mode').on('change',function(){
+            if(WORLD_COMPATIBILITY_MODES.includes(this.value))changeWorldRule('worldCompatibilityMode',this.value);
+        });
+        $('#repro-world-percent').on('change',function(){
+            const v=Math.max(0,Math.min(100,Math.round(Number(this.value)||0)));
+            changeWorldRule('worldCompatibilityPercent',v);
+        });
+        $('#repro-world-magic').on('change',function(){changeWorldRule('worldMagicConditionMet',this.checked);});
+        $('#repro-world-notes').on('change',function(){changeWorldRule('worldCompatibilityNotes',this.value.slice(0,500).replace(/[<>]/g,''));});
+        $('#repro-world-offspring').on('change',function(){changeWorldRule('worldOffspringNotes',this.value.slice(0,500).replace(/[<>]/g,''));});
+        for(const who of ['user','char']){
+            const fields=['name','category','effectiveness','duration','durationValue','endCondition','speciesNotes'];
+            for(const field of fields){
+                $('#repro-fantasy-'+field+'-'+who).on('change',function(){
+                    if(!canSetChatOptions())return;
+                    const previous=getFantasyProtection(who);
+                    let value=this.value;
+                    if(field==='effectiveness')value=Math.max(0,Math.min(100,Math.round(Number(value)||0)));
+                    if(field==='durationValue')value=Math.max(1,Math.min(999,Math.round(Number(value)||1)));
+                    const next={...previous,[field]:value,active:false,activatedAt:'',expiresAt:''};
+                    if(setFantasyProtection(who,next)){
+                        recordManualFantasy(who);
+                        updatePromptInjection();
+                    }else showNotification('Could not save fantasy protection','warning');
+                    syncUI();
+                });
+            }
+            $('#repro-fantasy-active-'+who).on('change',function(){
+                if(!canSetChatOptions())return;
+                const before=getFantasyProtection(who);
+                const next=this.checked?activateFantasyMethod(before,getPregnancyData().rpDate):
+                    {...before,active:false,activatedAt:'',expiresAt:''};
+                if(this.checked&&!next.active){showNotification('Set a method name, effectiveness, and a valid RP date for timed protection','warning');syncUI();return;}
+                if(setFantasyProtection(who,next)){
+                    recordManualFantasy(who);
+                    showNotification(carrierName(who)+': fantasy protection '+(next.active?'activated':'deactivated'),'info');
+                    updatePromptInjection();
+                }else showNotification('Could not save fantasy protection','warning');
+                syncUI();
             });
         }
         const notifyManualContraception = (who, field, value) => {

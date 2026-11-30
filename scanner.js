@@ -1,5 +1,6 @@
 import { cycleLength, bleedingDays, pregnancyLength, fertileDays, advanceCycle, hormoneCycleHint, developmentRate } from './cycle-model.js';
-import { getContraception, getContraceptionDetails, getSettings } from './state.js';
+import { getContraception, getContraceptionDetails, getFantasyProtection, getSettings } from './state.js';
+import { parseFantasyEvents } from './fantasy-rules.js';
 import { parseContraceptionEvents } from './contraception-events.js';
 import { parsePregnancyPlotEvents } from './pregnancy-event-guards.js';
 import { allowHistoricalConception } from './pregnancy-planning.js';
@@ -106,6 +107,15 @@ export function scanMessage(text, isUserMessage = false) {
     const sceneEvents = parseContraceptionEvents(text, isUserMessage, defaultOwner);
     const sceneMethods = {user:[], char:[]};
     for (const event of sceneEvents) if (event.action === 'use' && !sceneMethods[event.who].includes(event.method)) sceneMethods[event.who].push(event.method);
+    // An encounter-only fantasy remedy applies to this scene alone; it is not
+    // silently converted into lasting contraceptive protection.
+    for (const event of parseFantasyEvents(text)) {
+        if (!['use','activate'].includes(event.action)) continue;
+        const configured=getFantasyProtection(event.who);
+        if(configured.name && configured.duration==='encounter' &&
+            configured.name.toLowerCase()===event.name.toLowerCase() &&
+            !sceneMethods[event.who].includes('fantasy')) sceneMethods[event.who].push('fantasy');
+    }
 
     let hasConception = CONCEPTION_RE_STRICT.test(text);
     const hasBirth = BIRTH_RE_STRICT.test(text) && hasCompletedDelivery(text);
@@ -827,7 +837,7 @@ export async function scanFullHistory() {
             if (tagResult && isTrackedForScan(s, 'char')) {
                 const c = getPartnerData();
                 if (tagResult.char_conception && !c.isPregnant) {
-                    partnerCheckConception();
+                    partnerCheckConception(tagResult.sceneMethods?.char || []);
                     if(c.isPregnant) stats.charConceptions++;
                 }
                 if (tagResult.char_sex_revealed && c.isPregnant && !c.fetusSexRevealed) {

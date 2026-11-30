@@ -1,0 +1,23 @@
+name: Reproductive Extension Regression
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  node-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify JavaScript module syntax
+        shell: bash
+        run: |
+          set -e
+          while IFS= read -r -d '' file; do
+            node --experimental-default-type=module --check "$file"
+          done < <(find . -type f \( -name '*.js' -o -name '*.mjs' \) -print0)
+      - name: Run all regression tests
+        run: node --experimental-default-type=module --test tests/*.test.mjs

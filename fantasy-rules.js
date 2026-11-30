@@ -39,7 +39,7 @@ export function fantasyMethodStatus(raw,rpDate,{encounter=false}={}) {
     const m=normalizeFantasyMethod(raw);
     if(!m.name)return {active:false,reason:'No fantasy method configured',effectiveness:0};
     if(!m.effectiveness)return {active:false,reason:'Set a fictional effectiveness greater than 0%',effectiveness:0};
-    if(!m.active)return {active:false,reason:'Not activated in this story',effectiveness:0};
+    if(!m.active && !(m.duration==='encounter' && encounter))return {active:false,reason:'Not activated in this story',effectiveness:0};
     if(m.duration==='encounter'&&!encounter)return {active:false,reason:'One-encounter method requires confirmed use in this encounter',effectiveness:0};
     if(['hours','days','weeks'].includes(m.duration)){
         const now=validDate(rpDate);

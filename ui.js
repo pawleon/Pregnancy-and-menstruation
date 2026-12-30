@@ -53,6 +53,7 @@ import { showNotification } from './notifications.js';
 import { recordManualPregnancyEvent, resumeLossRecovery, setLossRecoveryBleeding, lossCyclePaused, removeIncorrectPregnancyComplication } from './pregnancy-events.js';
 import { CONDITIONS } from './pregnancy-event-guards.js';
 import { pregnancyPlanMode, pregnancyPlanChancePercent, allowsManualConception } from './pregnancy-planning.js';
+import { countUniqueConceptionEvents } from './conception-tracker.js';
 
 function ic(n) { return `<i class="fa-solid ${n}"></i>`; }
 
@@ -1771,7 +1772,16 @@ export function syncUI() {
     if (stats) {
         const clock = p.rpDate ? new Date(p.rpDate).toLocaleString('en-US', {day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : 'no timestamp';
         const counters = p._stats || { checks:0, conceptions:0 };
-        stats.textContent = `${counters.checks} checks / ${counters.conceptions} conceptions (this chat) · RP time: ${clock}`;
+        const userLedger = Array.isArray(p._conceptionChecks) ? p._conceptionChecks : [];
+        const charData = getPartnerData();
+        const charLedger = Array.isArray(charData._conceptionChecks) ? charData._conceptionChecks : [];
+        const loggedChecks = userLedger.length + charLedger.length;
+        const legacyChecks = Math.max(0, (Number(counters.checks) || 0) - loggedChecks);
+        const uniqueEvents = countUniqueConceptionEvents(userLedger, charLedger);
+        const checkLabel = loggedChecks
+            ? `${uniqueEvents} tracked encounter${uniqueEvents === 1 ? '' : 's'}${legacyChecks ? ` + ${legacyChecks} legacy checks` : ''} / ${counters.checks} carrier checks`
+            : `${counters.checks} legacy checks`;
+        stats.textContent = `${checkLabel} / ${counters.conceptions} conceptions (this chat) · RP time: ${clock}`;
     }
 }
 
@@ -2333,6 +2343,7 @@ export function setupUI() {
             </div>
             <hr>
             <small id="repro-stats" style="opacity:0.3;font-size:8px">0 / 0</small>
+            <button id="repro-rebuild-history" class="menu_button" style="width:100%;font-size:9px;margin-top:4px" title="Rebuild reproductive tracking from the saved chat. Creates an undo checkpoint first.">Rebuild tracker history</button>
         </div>
     </div>
 </div>`;
@@ -2932,6 +2943,34 @@ export function setupUI() {
                 const n = m.purgeChatTags();
                 showNotification(n ? `Tags removed from ${n} messages.` : 'No tags in this chat', n ? 'success' : 'info');
             });
+        });
+
+        $('#repro-rebuild-history').on('click', async function() {
+            if (!getCurrentChatId()) {
+                showNotification('Open a saved chat before rebuilding tracker history', 'warning');
+                return;
+            }
+            if (!confirm('Rebuild reproductive tracking from every saved message in this chat? This recalculates checks and conception pools. An undo checkpoint will be created first; make a chat backup before continuing.')) return;
+            const button = $(this);
+            if (button.prop('disabled')) return;
+            button.prop('disabled', true);
+            try {
+                const { scanFullHistory } = await import('./scanner.js');
+                const result = await scanFullHistory();
+                getPregnancyData()._bootstrapDone = true;
+                saveSettingsDebounced();
+                updatePromptInjection();
+                syncUI();
+                const handler = await import('./message-handler.js');
+                handler.renderInfoblock();
+                const checks = getPregnancyData()._stats?.checks || 0;
+                showNotification(`Tracker rebuilt from ${result.processed} messages · ${checks} checks recorded`, 'success');
+            } catch (error) {
+                reportError('[Reproductive] manual history rebuild failed:', error);
+                showNotification('Tracker history rebuild failed. Check the console; the undo checkpoint is available.', 'warning');
+            } finally {
+                button.prop('disabled', false);
+            }
         });
 
         // Cycle realism
